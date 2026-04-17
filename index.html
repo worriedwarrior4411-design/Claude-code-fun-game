@@ -2,914 +2,411 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>NEON FLIP</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b12">
+<title>STACK</title>
 <style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  body {
-    background: #000;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    min-height: 100vh;
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    height: 100%;
+    background: #0b0b12;
     overflow: hidden;
-    font-family: 'Courier New', monospace;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: #fff;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
   }
-  #canvasWrapper {
-    position: relative;
-    width: 480px;
-    max-width: 100vw;
-    box-shadow:
-      0 0 20px #00ffff,
-      0 0 40px #00ffff44,
-      0 0 80px #00ffff22;
-    border: 1px solid #00ffff44;
-  }
-  canvas {
+  #game {
+    position: fixed;
+    inset: 0;
     display: block;
-    width: 100%;
-    height: auto;
+    width: 100vw;
+    height: 100vh;
   }
+  .hud {
+    position: fixed;
+    top: env(safe-area-inset-top, 0);
+    left: 0; right: 0;
+    padding: 18px 20px;
+    text-align: center;
+    pointer-events: none;
+    z-index: 2;
+  }
+  .score {
+    font-size: 64px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    text-shadow: 0 2px 20px rgba(0,0,0,.6);
+    line-height: 1;
+  }
+  .best {
+    margin-top: 6px;
+    font-size: 13px;
+    letter-spacing: 3px;
+    opacity: .55;
+  }
+  .overlay {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    z-index: 3;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity .3s ease;
+  }
+  .overlay.show { opacity: 1; pointer-events: auto; }
+  .title {
+    font-size: 72px;
+    font-weight: 900;
+    letter-spacing: 12px;
+    padding-left: 12px;
+    text-shadow: 0 4px 40px rgba(128,200,255,.5);
+  }
+  .sub {
+    font-size: 14px;
+    letter-spacing: 4px;
+    opacity: .7;
+  }
+  .btn {
+    margin-top: 8px;
+    padding: 16px 42px;
+    font-size: 15px;
+    letter-spacing: 4px;
+    font-weight: 700;
+    background: rgba(255,255,255,.08);
+    border: 1px solid rgba(255,255,255,.25);
+    color: #fff;
+    border-radius: 999px;
+    backdrop-filter: blur(10px);
+    cursor: pointer;
+  }
+  .btn:active { transform: scale(.96); }
+  .hint {
+    position: fixed;
+    bottom: calc(env(safe-area-inset-bottom, 0) + 28px);
+    left: 0; right: 0;
+    text-align: center;
+    font-size: 12px;
+    letter-spacing: 4px;
+    opacity: .4;
+    pointer-events: none;
+    animation: pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes pulse { 50% { opacity: .8; } }
 </style>
 </head>
 <body>
-<div id="canvasWrapper">
-  <canvas id="gameCanvas"></canvas>
+<canvas id="game"></canvas>
+
+<div class="hud">
+  <div class="score" id="score">0</div>
+  <div class="best" id="best">BEST 0</div>
 </div>
+
+<div class="hint" id="hint">TAP TO STACK</div>
+
+<div class="overlay" id="over">
+  <div class="title">STACK</div>
+  <div class="sub" id="overSub">GAME OVER</div>
+  <button class="btn" id="again">PLAY AGAIN</button>
+</div>
+
 <script>
-// ============================================================
-// CONSTANTS
-// ============================================================
-const LOGICAL_W = 480;
-const LOGICAL_H = 800;
-const GRAVITY = 0.4;
-const MAX_VSPEED = 8;
-const PLAYER_X_RATIO = 0.25;
-const PLAYER_SIZE = 22;
-const BASE_SPEED = 3;
-const MAX_SPEED = 8;
-const SPEED_INCREMENT = 0.2;
-const SPEED_INTERVAL = 5;
-const BASE_GAP = 200;
-const MIN_GAP = 130;
-const OBS_WIDTH = 52;
-const OBS_SPACING = 280;
-const STAR_RADIUS = 9;
-const PARTICLE_LIFE = 30;
-const INVINCIBLE_DURATION = 0.5; // seconds
-const COMBO_RESET_ON_MISS = true;
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const scoreEl = document.getElementById('score');
+  const bestEl = document.getElementById('best');
+  const overEl = document.getElementById('over');
+  const overSub = document.getElementById('overSub');
+  const againBtn = document.getElementById('again');
+  const hintEl = document.getElementById('hint');
 
-// Colors
-const C_BG       = '#0a0a1a';
-const C_PLAYER   = '#00ffff';
-const C_OBSTACLE = '#ff00aa';
-const C_STAR     = '#ffdd00';
-const C_UI       = '#aa00ff';
-const C_WHITE    = '#ffffff';
-
-// ============================================================
-// CANVAS SETUP
-// ============================================================
-const canvas = document.getElementById('gameCanvas');
-const ctx = canvas.getContext('2d');
-canvas.width  = LOGICAL_W;
-canvas.height = LOGICAL_H;
-
-// ============================================================
-// WEB AUDIO
-// ============================================================
-let audioCtx = null;
-function ensureAudio() {
-  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-}
-function playFlipSound() {
-  try {
-    ensureAudio();
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.connect(gain); gain.connect(audioCtx.destination);
-    osc.type = 'sine';
-    const t = audioCtx.currentTime;
-    osc.frequency.setValueAtTime(200, t);
-    osc.frequency.linearRampToValueAtTime(400, t + 0.08);
-    gain.gain.setValueAtTime(0.18, t);
-    gain.gain.linearRampToValueAtTime(0, t + 0.08);
-    osc.start(t); osc.stop(t + 0.08);
-  } catch(e) {}
-}
-function playStarSound() {
-  try {
-    ensureAudio();
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.connect(gain); gain.connect(audioCtx.destination);
-    osc.type = 'sine';
-    const t = audioCtx.currentTime;
-    osc.frequency.setValueAtTime(600, t);
-    osc.frequency.linearRampToValueAtTime(800, t + 0.06);
-    gain.gain.setValueAtTime(0.15, t);
-    gain.gain.linearRampToValueAtTime(0, t + 0.06);
-    osc.start(t); osc.stop(t + 0.06);
-  } catch(e) {}
-}
-function playCrashSound() {
-  try {
-    ensureAudio();
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.connect(gain); gain.connect(audioCtx.destination);
-    osc.type = 'sawtooth';
-    const t = audioCtx.currentTime;
-    osc.frequency.setValueAtTime(100, t);
-    osc.frequency.linearRampToValueAtTime(30, t + 0.3);
-    gain.gain.setValueAtTime(0.3, t);
-    gain.gain.linearRampToValueAtTime(0, t + 0.3);
-    osc.start(t); osc.stop(t + 0.3);
-  } catch(e) {}
-}
-
-// ============================================================
-// STATE
-// ============================================================
-const State = {
-  MENU:    'menu',
-  PLAYING: 'playing',
-  DEAD:    'dead'
-};
-
-let game = {};
-
-function createGame() {
-  return {
-    state: State.MENU,
-    score: 0,
-    bestScore: parseInt(localStorage.getItem('neonflip_best') || '0'),
-    combo: 1,
-    comboTimer: 0,
-    speed: BASE_SPEED,
-    obstaclesPassed: 0,
-    frame: 0,
-    deadTimer: 0,
-    flashAlpha: 0,
-    newBest: false,
-    invincibleTimer: INVINCIBLE_DURATION,
-    hintTimer: 3.0,
-    scorePopScale: 1,
-    scorePopTimer: 0,
-    starCollectedThisGap: false,
-    gravityDir: 1, // 1 = down, -1 = up
-
-    player: createPlayer(),
-    obstacles: [],
-    stars: [],
-    particles: [],
-    bgStars: createBgStars(),
-
-    // ghost for menu
-    ghostVY: 1,
-    ghostGravDir: 1,
-    ghostY: LOGICAL_H / 2,
-  };
-}
-
-function createPlayer() {
-  return {
-    x: LOGICAL_W * PLAYER_X_RATIO,
-    y: LOGICAL_H / 2,
-    vy: 0,
-    gravDir: 1,
-    scaleY: 1,
-    scaleTimer: 0,
-    alive: true,
-    exploded: false,
-  };
-}
-
-function createBgStars() {
-  const layers = [];
-  for (let l = 0; l < 3; l++) {
-    const stars = [];
-    const count = l === 0 ? 25 : l === 1 ? 30 : 25;
-    for (let i = 0; i < count; i++) {
-      stars.push({
-        x: Math.random() * LOGICAL_W,
-        y: Math.random() * LOGICAL_H,
-        r: l === 0 ? 0.7 : l === 1 ? 1.0 : 1.4,
-        alpha: 0.3 + Math.random() * 0.5,
-        speed: [0.3, 0.6, 1.0][l],
-        twinkle: Math.random() * Math.PI * 2,
-      });
-    }
-    layers.push(stars);
+  let W = 0, H = 0, DPR = 1;
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = W * DPR;
+    canvas.height = H * DPR;
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   }
-  return layers;
-}
+  window.addEventListener('resize', resize);
+  resize();
 
-function computeGap() {
-  const t = Math.min((game.speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED), 1);
-  return BASE_GAP - t * (BASE_GAP - MIN_GAP);
-}
-
-function spawnObstacle() {
-  const gap = computeGap();
-  const minCenter = gap / 2 + 40;
-  const maxCenter = LOGICAL_H - gap / 2 - 40;
-  const centerY = minCenter + Math.random() * (maxCenter - minCenter);
-  const x = LOGICAL_W + OBS_WIDTH / 2;
-  game.obstacles.push({
-    x,
-    topH: centerY - gap / 2,
-    botY: centerY + gap / 2,
-    botH: LOGICAL_H - (centerY + gap / 2),
-    centerY,
-    gapSize: gap,
-    passed: false,
-    pulse: Math.random() * Math.PI * 2,
-  });
-  // spawn stars in gap
-  const numStars = 3 + Math.floor(Math.random() * 3); // 3-5
-  for (let i = 0; i < numStars; i++) {
-    const sx = x + OBS_SPACING * 0.3 + (i / (numStars - 1 || 1)) * OBS_SPACING * 0.4;
-    const sy = (centerY - gap / 2 + STAR_RADIUS * 2) + Math.random() * (gap - STAR_RADIUS * 4);
-    game.stars.push({ x: sx, y: sy, collected: false, scaleAnim: 1, collectTimer: 0 });
-  }
-}
-
-function emitParticle(x, y, color, count, speed, life) {
-  for (let i = 0; i < count; i++) {
-    const angle = Math.random() * Math.PI * 2;
-    const s = (0.5 + Math.random() * 0.5) * speed;
-    game.particles.push({
-      x, y,
-      vx: Math.cos(angle) * s,
-      vy: Math.sin(angle) * s,
-      life: life || PARTICLE_LIFE,
-      maxLife: life || PARTICLE_LIFE,
-      color: color || C_PLAYER,
-      r: 2 + Math.random() * 2,
-    });
-  }
-}
-
-// ============================================================
-// INIT
-// ============================================================
-function initGame() {
-  game = createGame();
-  game.state = State.MENU;
-  // pre-populate some obstacles for menu ghost
-  spawnObstacle();
-}
-
-function startGame() {
-  game.state = State.PLAYING;
-  game.score = 0;
-  game.combo = 1;
-  game.speed = BASE_SPEED;
-  game.obstaclesPassed = 0;
-  game.frame = 0;
-  game.deadTimer = 0;
-  game.flashAlpha = 0;
-  game.newBest = false;
-  game.invincibleTimer = INVINCIBLE_DURATION;
-  game.hintTimer = 3.0;
-  game.scorePopScale = 1;
-  game.scorePopTimer = 0;
-  game.starCollectedThisGap = false;
-  game.gravityDir = 1;
-  game.player = createPlayer();
-  game.obstacles = [];
-  game.stars = [];
-  game.particles = [];
-  spawnObstacle();
-}
-
-// ============================================================
-// INPUT
-// ============================================================
-function handleInput() {
-  ensureAudio();
-  if (game.state === State.MENU) {
-    startGame();
-  } else if (game.state === State.PLAYING) {
-    flipGravity();
-  } else if (game.state === State.DEAD && game.deadTimer > 1.5) {
-    startGame();
-  }
-}
-
-function flipGravity() {
-  const p = game.player;
-  p.gravDir *= -1;
-  game.gravityDir = p.gravDir;
-  p.vy = -p.vy * 0.5;
-  p.scaleY = 0.5;
-  p.scaleTimer = 8;
-  playFlipSound();
-  emitParticle(p.x, p.y, C_PLAYER, 5, 3, 15);
-}
-
-canvas.addEventListener('touchstart', (e) => { e.preventDefault(); handleInput(); }, { passive: false });
-canvas.addEventListener('mousedown', handleInput);
-document.addEventListener('keydown', (e) => {
-  if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); handleInput(); }
-});
-
-// ============================================================
-// UPDATE
-// ============================================================
-function update(dt) {
-  game.frame++;
-  updateBgStars();
-
-  if (game.state === State.MENU) {
-    updateMenu(dt);
-  } else if (game.state === State.PLAYING) {
-    updatePlaying(dt);
-  } else if (game.state === State.DEAD) {
-    updateDead(dt);
-  }
-  updateParticles();
-}
-
-function updateBgStars() {
-  for (const layer of game.bgStars) {
-    for (const s of layer) {
-      s.x -= s.speed * (game.speed / BASE_SPEED);
-      s.twinkle += 0.05;
-      if (s.x < -2) s.x = LOGICAL_W + 2;
-    }
-  }
-}
-
-function updateMenu(dt) {
-  // ghost player
-  game.ghostVY += GRAVITY * game.ghostGravDir;
-  if (game.ghostVY > MAX_VSPEED) game.ghostVY = MAX_VSPEED;
-  if (game.ghostVY < -MAX_VSPEED) game.ghostVY = -MAX_VSPEED;
-  game.ghostY += game.ghostVY;
-  if (game.ghostY > LOGICAL_H - PLAYER_SIZE - 10) {
-    game.ghostY = LOGICAL_H - PLAYER_SIZE - 10;
-    game.ghostVY = 0;
-    game.ghostGravDir = -1;
-    game.ghostVY = -3;
-  }
-  if (game.ghostY < PLAYER_SIZE + 10) {
-    game.ghostY = PLAYER_SIZE + 10;
-    game.ghostVY = 0;
-    game.ghostGravDir = 1;
-    game.ghostVY = 3;
+  // Isometric block drawing: x,y = center of block, w,d = width/depth, h = height
+  // We project using: screenX = x + (d - w)*... actually we use a simpler 2:1 iso.
+  const ISO = { xX: 1, xY: 0.5, yX: -1, yY: 0.5 }; // axis projections
+  function project(px, py, pz) {
+    // px: world X (left-right), py: world Y (front-back), pz: world Z (height, up is negative screen)
+    const sx = (px - py);
+    const sy = (px + py) * 0.5 - pz;
+    return { x: sx, y: sy };
   }
 
-  // move obstacles
-  for (const obs of game.obstacles) obs.x -= BASE_SPEED;
-  game.obstacles = game.obstacles.filter(o => o.x > -OBS_WIDTH);
-  if (game.obstacles.length === 0 || game.obstacles[game.obstacles.length - 1].x < LOGICAL_W - OBS_SPACING) {
-    spawnObstacle();
+  const BLOCK_H = 22;         // logical height of each block
+  const START_SIZE = 120;     // starting side length
+  const SPEED_START = 2.2;
+  const SPEED_MAX = 5.5;
+
+  let stack, moving, score, best, gameOver, axis, bgHue, shakeT;
+  best = parseInt(localStorage.getItem('stack_best') || '0', 10);
+  bestEl.textContent = 'BEST ' + best;
+
+  function reset() {
+    score = 0;
+    gameOver = false;
+    shakeT = 0;
+    bgHue = 210;
+    stack = [{
+      x: 0, y: 0,            // world position (center)
+      w: START_SIZE, d: START_SIZE,
+      z: 0,                  // bottom z
+      hue: bgHue
+    }];
+    axis = 'x';              // next block slides on x
+    spawnMoving();
+    scoreEl.textContent = '0';
+    overEl.classList.remove('show');
+    hintEl.style.display = '';
   }
 
-  // update pulse
-  for (const obs of game.obstacles) obs.pulse += 0.063;
-
-  // emit ghost trail
-  if (game.frame % 4 === 0) {
-    emitParticle(LOGICAL_W * PLAYER_X_RATIO, game.ghostY, C_PLAYER + '88', 1, 1.5, 20);
-  }
-}
-
-function updatePlaying(dt) {
-  const p = game.player;
-  if (game.invincibleTimer > 0) game.invincibleTimer -= dt;
-  if (game.hintTimer > 0) game.hintTimer -= dt;
-
-  // player physics
-  p.vy += GRAVITY * p.gravDir;
-  if (p.vy > MAX_VSPEED) p.vy = MAX_VSPEED;
-  if (p.vy < -MAX_VSPEED) p.vy = -MAX_VSPEED;
-  p.y += p.vy;
-
-  // squish anim
-  if (p.scaleTimer > 0) {
-    p.scaleTimer--;
-    const t = p.scaleTimer / 8;
-    p.scaleY = 0.5 + 0.5 * (1 - t) * (1 - t) + Math.sin(t * Math.PI) * 0.3;
-    if (p.scaleTimer <= 0) p.scaleY = 1;
+  function currentSpeed() {
+    return Math.min(SPEED_START + score * 0.08, SPEED_MAX);
   }
 
-  // score pop
-  if (game.scorePopTimer > 0) {
-    game.scorePopTimer--;
-    const t = game.scorePopTimer / 10;
-    game.scorePopScale = 1 + 0.4 * Math.sin(t * Math.PI);
+  function spawnMoving() {
+    const top = stack[stack.length - 1];
+    axis = (axis === 'x') ? 'y' : 'x';
+    const fromNeg = Math.random() < 0.5;
+    const startOff = 260;
+    moving = {
+      x: axis === 'x' ? (fromNeg ? -startOff : startOff) : top.x,
+      y: axis === 'y' ? (fromNeg ? -startOff : startOff) : top.y,
+      w: top.w, d: top.d,
+      z: top.z + BLOCK_H,
+      vx: axis === 'x' ? (fromNeg ? currentSpeed() : -currentSpeed()) : 0,
+      vy: axis === 'y' ? (fromNeg ? currentSpeed() : -currentSpeed()) : 0,
+      hue: (bgHue + 30 + score * 6) % 360
+    };
   }
 
-  // wall collisions
-  if (p.y > LOGICAL_H - PLAYER_SIZE) {
-    p.y = LOGICAL_H - PLAYER_SIZE;
-    p.vy = 0;
-    if (game.invincibleTimer <= 0) killPlayer();
-    else { p.gravDir = -1; game.gravityDir = -1; }
-  }
-  if (p.y < PLAYER_SIZE) {
-    p.y = PLAYER_SIZE;
-    p.vy = 0;
-    if (game.invincibleTimer <= 0) killPlayer();
-    else { p.gravDir = 1; game.gravityDir = 1; }
-  }
-  if (!p.alive) return;
-
-  // particle trail
-  if (game.frame % 3 === 0) {
-    const angle = Math.random() * Math.PI * 2;
-    game.particles.push({
-      x: p.x - 10,
-      y: p.y,
-      vx: -1.5 + Math.cos(angle) * 1.2,
-      vy: Math.sin(angle) * 1.2,
-      life: PARTICLE_LIFE,
-      maxLife: PARTICLE_LIFE,
-      color: C_PLAYER,
-      r: 2 + Math.random() * 1.5,
+  // falling chip pieces for the sliced-off parts
+  const chips = [];
+  function addChip(x, y, z, w, d, hue) {
+    chips.push({
+      x, y, z, w, d, hue,
+      vz: 0, vx: (Math.random()-.5)*1.5, vy: (Math.random()-.5)*1.5,
+      rot: (Math.random()-.5)*0.1, life: 1
     });
   }
 
-  // move obstacles
-  for (const obs of game.obstacles) obs.x -= game.speed;
-  for (const obs of game.obstacles) obs.pulse += 0.063;
-  for (const s of game.stars) s.x -= game.speed;
+  function dropBlock() {
+    if (gameOver) return;
+    hintEl.style.display = 'none';
+    const top = stack[stack.length - 1];
+    let nx = moving.x, ny = moving.y, nw = moving.w, nd = moving.d;
 
-  // remove off-screen
-  const beforeCount = game.obstacles.filter(o => !o.passed).length;
-  game.obstacles = game.obstacles.filter(o => o.x > -OBS_WIDTH - 10);
-  game.stars = game.stars.filter(s => s.x > -STAR_RADIUS * 2);
-
-  // spawn new obstacles
-  if (game.obstacles.length === 0 || game.obstacles[game.obstacles.length - 1].x < LOGICAL_W - OBS_SPACING) {
-    game.starCollectedThisGap = false;
-    spawnObstacle();
-  }
-
-  // check obstacle pass + collision
-  for (const obs of game.obstacles) {
-    if (!obs.passed && obs.x + OBS_WIDTH / 2 < p.x - PLAYER_SIZE) {
-      obs.passed = true;
-      game.obstaclesPassed++;
-      game.score += 1;
-      triggerScorePop();
-
-      // combo check
-      if (!game.starCollectedThisGap) {
-        game.combo = 1;
+    if (axis === 'x') {
+      const overlap = Math.min(top.x + top.w/2, moving.x + moving.w/2) - Math.max(top.x - top.w/2, moving.x - moving.w/2);
+      if (overlap <= 0) return fail();
+      // perfect snap
+      const diff = moving.x - top.x;
+      if (Math.abs(diff) < 2.2) {
+        nx = top.x; nw = top.w;
+      } else {
+        nw = overlap;
+        nx = (Math.max(top.x - top.w/2, moving.x - moving.w/2) + Math.min(top.x + top.w/2, moving.x + moving.w/2)) / 2;
+        // chip
+        const chipW = moving.w - overlap;
+        const chipX = (diff > 0) ? nx + nw/2 + chipW/2 : nx - nw/2 - chipW/2;
+        addChip(chipX, moving.y, moving.z, chipW, moving.d, moving.hue);
       }
-      game.starCollectedThisGap = false;
-
-      // speed increase
-      if (game.obstaclesPassed % SPEED_INTERVAL === 0) {
-        game.speed = Math.min(game.speed + SPEED_INCREMENT, MAX_SPEED);
-      }
-    }
-
-    // collision
-    if (game.invincibleTimer <= 0 && p.alive) {
-      const px = p.x, py = p.y;
-      const halfW = OBS_WIDTH / 2;
-      const inX = px + PLAYER_SIZE * 0.7 > obs.x - halfW && px - PLAYER_SIZE * 0.7 < obs.x + halfW;
-      if (inX) {
-        const inTop = py - PLAYER_SIZE * 0.7 < obs.topH;
-        const inBot = py + PLAYER_SIZE * 0.7 > obs.botY;
-        if (inTop || inBot) killPlayer();
+    } else {
+      const overlap = Math.min(top.y + top.d/2, moving.y + moving.d/2) - Math.max(top.y - top.d/2, moving.y - moving.d/2);
+      if (overlap <= 0) return fail();
+      const diff = moving.y - top.y;
+      if (Math.abs(diff) < 2.2) {
+        ny = top.y; nd = top.d;
+      } else {
+        nd = overlap;
+        ny = (Math.max(top.y - top.d/2, moving.y - moving.d/2) + Math.min(top.y + top.d/2, moving.y + moving.d/2)) / 2;
+        const chipD = moving.d - overlap;
+        const chipY = (diff > 0) ? ny + nd/2 + chipD/2 : ny - nd/2 - chipD/2;
+        addChip(moving.x, chipY, moving.z, moving.w, chipD, moving.hue);
       }
     }
+
+    stack.push({ x: nx, y: ny, w: nw, d: nd, z: moving.z, hue: moving.hue });
+    score++;
+    scoreEl.textContent = score;
+    bgHue = (bgHue + 6) % 360;
+    shakeT = 8;
+    spawnMoving();
   }
 
-  // star collection
-  for (const s of game.stars) {
-    if (s.collected) continue;
-    const dx = p.x - s.x, dy = p.y - s.y;
-    if (Math.sqrt(dx*dx + dy*dy) < PLAYER_SIZE * 0.9 + STAR_RADIUS) {
-      s.collected = true;
-      game.starCollectedThisGap = true;
-      game.combo = Math.min(game.combo + 1, 5);
-      const pts = 10 * game.combo;
-      game.score += pts;
-      triggerScorePop();
-      playStarSound();
-      emitParticle(s.x, s.y, C_STAR, 8, 3, 20);
+  function fail() {
+    gameOver = true;
+    // drop the moving block as a falling chip
+    addChip(moving.x, moving.y, moving.z, moving.w, moving.d, moving.hue);
+    if (score > best) {
+      best = score;
+      localStorage.setItem('stack_best', String(best));
+      bestEl.textContent = 'BEST ' + best;
+      overSub.textContent = 'NEW BEST · ' + score;
+    } else {
+      overSub.textContent = 'SCORE ' + score + ' · BEST ' + best;
     }
-  }
-}
-
-function triggerScorePop() {
-  game.scorePopTimer = 10;
-  game.scorePopScale = 1.4;
-}
-
-function killPlayer() {
-  if (!game.player.alive) return;
-  game.player.alive = false;
-  playCrashSound();
-  game.flashAlpha = 0.6;
-
-  // explode particles
-  for (let i = 0; i < 40; i++) {
-    const angle = (i / 40) * Math.PI * 2;
-    const speed = 2 + Math.random() * 5;
-    game.particles.push({
-      x: game.player.x,
-      y: game.player.y,
-      vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed,
-      life: 45,
-      maxLife: 45,
-      color: [C_PLAYER, C_OBSTACLE, C_WHITE][Math.floor(Math.random() * 3)],
-      r: 2 + Math.random() * 3,
-    });
+    setTimeout(() => overEl.classList.add('show'), 400);
   }
 
-  if (game.score > game.bestScore) {
-    game.bestScore = game.score;
-    localStorage.setItem('neonflip_best', game.bestScore);
-    game.newBest = true;
-  }
-
-  game.state = State.DEAD;
-}
-
-function updateDead(dt) {
-  game.deadTimer += dt;
-  if (game.flashAlpha > 0) game.flashAlpha -= 0.02;
-  // still move obstacles
-  for (const obs of game.obstacles) obs.x -= game.speed * 0.3;
-  for (const s of game.stars) s.x -= game.speed * 0.3;
-}
-
-function updateParticles() {
-  for (const p of game.particles) {
-    p.x += p.vx;
-    p.y += p.vy;
-    p.vx *= 0.96;
-    p.vy *= 0.96;
-    p.life--;
-  }
-  game.particles = game.particles.filter(p => p.life > 0);
-}
-
-// ============================================================
-// DRAW
-// ============================================================
-function draw() {
-  ctx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
-
-  drawBackground();
-
-  if (game.state === State.MENU) {
-    drawMenuGameplay();
-    drawMenuUI();
-  } else {
-    drawObstacles();
-    drawStars();
-    drawParticles();
-    if (game.player.alive) drawPlayer();
-    drawScanlines();
-    drawPlayingUI();
-    if (game.flashAlpha > 0) {
-      ctx.fillStyle = `rgba(255,0,50,${game.flashAlpha})`;
-      ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+  // Camera follows the top of the stack
+  let camZ = 0;
+  function update(dt) {
+    if (!gameOver) {
+      moving.x += moving.vx * dt;
+      moving.y += moving.vy * dt;
+      const bound = 180;
+      if (axis === 'x') {
+        const top = stack[stack.length - 1];
+        if (moving.x > top.x + bound) moving.vx = -Math.abs(moving.vx);
+        if (moving.x < top.x - bound) moving.vx =  Math.abs(moving.vx);
+      } else {
+        const top = stack[stack.length - 1];
+        if (moving.y > top.y + bound) moving.vy = -Math.abs(moving.vy);
+        if (moving.y < top.y - bound) moving.vy =  Math.abs(moving.vy);
+      }
     }
-    if (game.state === State.DEAD) drawDeadUI();
-  }
-}
-
-function drawBackground() {
-  ctx.fillStyle = C_BG;
-  ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
-
-  // bg stars with parallax
-  for (const layer of game.bgStars) {
-    for (const s of layer) {
-      const twinkleAlpha = s.alpha * (0.7 + 0.3 * Math.sin(s.twinkle));
-      ctx.beginPath();
-      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(255,255,255,${twinkleAlpha})`;
-      ctx.fill();
+    // chips
+    for (let i = chips.length - 1; i >= 0; i--) {
+      const c = chips[i];
+      c.vz += 0.6 * dt;
+      c.z -= c.vz * dt * 2;
+      c.x += c.vx * dt;
+      c.y += c.vy * dt;
+      c.life -= 0.012 * dt;
+      if (c.life <= 0 || c.z < -400) chips.splice(i, 1);
     }
+    // camera target: top of stack
+    const topZ = stack[stack.length - 1].z;
+    camZ += (topZ - camZ) * 0.08 * dt;
+    if (shakeT > 0) shakeT -= dt * 0.6;
   }
-}
 
-function drawObstacles() {
-  for (const obs of game.obstacles) {
-    const pulse = 0.7 + 0.3 * (0.5 + 0.5 * Math.sin(obs.pulse * Math.PI * 2 / (60 / 2)));
-    const alpha = pulse;
-    drawObstacleRect(obs.x - OBS_WIDTH / 2, 0, OBS_WIDTH, obs.topH, alpha);
-    drawObstacleRect(obs.x - OBS_WIDTH / 2, obs.botY, OBS_WIDTH, obs.botH, alpha);
-  }
-}
+  function drawBlock(b, fillAlpha = 1) {
+    // Compute 8 corners
+    const hx = b.w / 2, hy = b.d / 2;
+    const z0 = b.z - camZ;
+    const z1 = z0 + BLOCK_H;
+    const cx = W / 2;
+    const cy = H * 0.72;
+    const shake = shakeT > 0 ? (Math.random()-.5) * shakeT * 0.6 : 0;
 
-function drawObstacleRect(x, y, w, h, alpha) {
-  if (h <= 0) return;
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  // glow
-  ctx.shadowColor = C_OBSTACLE;
-  ctx.shadowBlur = 18;
-  ctx.fillStyle = C_OBSTACLE;
-  ctx.fillRect(x, y, w, h);
-  // inner bright strip
-  ctx.shadowBlur = 0;
-  ctx.fillStyle = 'rgba(255,180,230,0.4)';
-  ctx.fillRect(x + w * 0.3, y, w * 0.4, h);
-  ctx.restore();
-}
+    const p = (x, y, z) => {
+      const pr = project(x, y, z);
+      return { x: cx + pr.x + shake, y: cy + pr.y + shake };
+    };
+    const tl = p(b.x - hx, b.y - hy, z1);
+    const tr = p(b.x + hx, b.y - hy, z1);
+    const br = p(b.x + hx, b.y + hy, z1);
+    const bl = p(b.x - hx, b.y + hy, z1);
+    const tl0 = p(b.x - hx, b.y - hy, z0);
+    const tr0 = p(b.x + hx, b.y - hy, z0);
+    const br0 = p(b.x + hx, b.y + hy, z0);
+    const bl0 = p(b.x - hx, b.y + hy, z0);
 
-function drawStars() {
-  const t = game.frame;
-  for (const s of game.stars) {
-    if (s.collected) continue;
-    const pulse = 0.8 + 0.2 * Math.sin(t * 0.1 + s.x * 0.05);
-    ctx.save();
-    ctx.shadowColor = C_STAR;
-    ctx.shadowBlur = 14;
-    ctx.globalAlpha = pulse;
+    const col = (s, l) => `hsla(${b.hue}, ${s}%, ${l}%, ${fillAlpha})`;
+
+    // right face
+    ctx.fillStyle = col(55, 38);
     ctx.beginPath();
-    ctx.arc(s.x, s.y, STAR_RADIUS, 0, Math.PI * 2);
-    ctx.fillStyle = C_STAR;
-    ctx.fill();
-    // inner core
-    ctx.shadowBlur = 0;
+    ctx.moveTo(tr.x, tr.y); ctx.lineTo(br.x, br.y);
+    ctx.lineTo(br0.x, br0.y); ctx.lineTo(tr0.x, tr0.y);
+    ctx.closePath(); ctx.fill();
+
+    // left face
+    ctx.fillStyle = col(55, 50);
     ctx.beginPath();
-    ctx.arc(s.x, s.y, STAR_RADIUS * 0.4, 0, Math.PI * 2);
-    ctx.fillStyle = '#fff8aa';
-    ctx.fill();
-    ctx.restore();
-  }
-}
+    ctx.moveTo(tl.x, tl.y); ctx.lineTo(bl.x, bl.y);
+    ctx.lineTo(bl0.x, bl0.y); ctx.lineTo(tl0.x, tl0.y);
+    ctx.closePath(); ctx.fill();
 
-function drawPlayer() {
-  const p = game.player;
-  const blink = game.invincibleTimer > 0 && Math.floor(game.frame / 3) % 2 === 0;
-  if (blink) return;
-
-  ctx.save();
-  ctx.translate(p.x, p.y);
-  ctx.scale(1, p.scaleY);
-
-  // glow
-  ctx.shadowColor = C_PLAYER;
-  ctx.shadowBlur = 22;
-
-  // draw diamond
-  ctx.beginPath();
-  ctx.moveTo(0, -PLAYER_SIZE);
-  ctx.lineTo(PLAYER_SIZE * 0.65, 0);
-  ctx.lineTo(0, PLAYER_SIZE);
-  ctx.lineTo(-PLAYER_SIZE * 0.65, 0);
-  ctx.closePath();
-  ctx.fillStyle = C_PLAYER;
-  ctx.fill();
-
-  // inner highlight
-  ctx.shadowBlur = 0;
-  ctx.beginPath();
-  ctx.moveTo(0, -PLAYER_SIZE * 0.5);
-  ctx.lineTo(PLAYER_SIZE * 0.3, 0);
-  ctx.lineTo(0, PLAYER_SIZE * 0.5);
-  ctx.lineTo(-PLAYER_SIZE * 0.3, 0);
-  ctx.closePath();
-  ctx.fillStyle = 'rgba(180,255,255,0.55)';
-  ctx.fill();
-
-  ctx.restore();
-}
-
-function drawParticles() {
-  for (const p of game.particles) {
-    const life = p.life / p.maxLife;
-    ctx.save();
-    ctx.globalAlpha = life * 0.85;
-    ctx.shadowColor = p.color;
-    ctx.shadowBlur = 8;
+    // front face (bl-br)
+    ctx.fillStyle = col(60, 44);
     ctx.beginPath();
-    ctx.arc(p.x, p.y, p.r * life, 0, Math.PI * 2);
-    ctx.fillStyle = p.color;
-    ctx.fill();
-    ctx.restore();
-  }
-}
+    ctx.moveTo(bl.x, bl.y); ctx.lineTo(br.x, br.y);
+    ctx.lineTo(br0.x, br0.y); ctx.lineTo(bl0.x, bl0.y);
+    ctx.closePath(); ctx.fill();
 
-function drawScanlines() {
-  ctx.save();
-  ctx.globalAlpha = 0.04;
-  for (let y = 0; y < LOGICAL_H; y += 4) {
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, y, LOGICAL_W, 2);
-  }
-  ctx.restore();
-}
+    // top face
+    const grad = ctx.createLinearGradient(tl.x, tl.y, br.x, br.y);
+    grad.addColorStop(0, `hsla(${b.hue}, 70%, 70%, ${fillAlpha})`);
+    grad.addColorStop(1, `hsla(${b.hue}, 70%, 58%, ${fillAlpha})`);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(tl.x, tl.y); ctx.lineTo(tr.x, tr.y);
+    ctx.lineTo(br.x, br.y); ctx.lineTo(bl.x, bl.y);
+    ctx.closePath(); ctx.fill();
 
-// ============================================================
-// UI DRAWING
-// ============================================================
-function glowText(text, x, y, size, color, blur, align) {
-  ctx.font = `bold ${size}px 'Courier New', monospace`;
-  ctx.textAlign = align || 'center';
-  ctx.textBaseline = 'middle';
-  ctx.shadowColor = color;
-  ctx.shadowBlur = blur;
-  ctx.fillStyle = color;
-  ctx.fillText(text, x, y);
-  ctx.shadowBlur = 0;
-}
-
-function drawPlayingUI() {
-  ctx.save();
-
-  // score
-  const scale = game.scorePopScale;
-  ctx.save();
-  ctx.translate(LOGICAL_W / 2, 45);
-  ctx.scale(scale, scale);
-  ctx.shadowColor = C_WHITE;
-  ctx.shadowBlur = 12;
-  ctx.font = `bold 42px 'Courier New', monospace`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = C_WHITE;
-  ctx.fillText(game.score, 0, 0);
-  ctx.restore();
-
-  // combo
-  if (game.combo > 1) {
-    const comboColors = ['', '', '#00ff88', '#ffaa00', '#ff4400', '#ff00ff'];
-    glowText(`${game.combo}x COMBO`, LOGICAL_W / 2, 88, 20, comboColors[game.combo] || '#ff00ff', 10);
+    // edge highlight
+    ctx.strokeStyle = `hsla(${b.hue}, 90%, 85%, ${0.25 * fillAlpha})`;
+    ctx.lineWidth = 1;
+    ctx.stroke();
   }
 
-  // hint
-  if (game.hintTimer > 0) {
-    const hintAlpha = Math.min(1, game.hintTimer) * Math.abs(Math.sin(game.frame * 0.08));
-    ctx.globalAlpha = hintAlpha;
-    glowText('TAP TO FLIP!', LOGICAL_W / 2, LOGICAL_H / 2 + 80, 22, C_UI, 12);
-    ctx.globalAlpha = 1;
+  function drawBackground() {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, `hsl(${bgHue}, 40%, 8%)`);
+    g.addColorStop(1, `hsl(${(bgHue + 40) % 360}, 55%, 16%)`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
   }
 
-  // gravity indicator
-  const gravArrow = game.gravityDir === 1 ? '▼' : '▲';
-  glowText(gravArrow, 30, 45, 20, C_UI, 8);
+  function render() {
+    drawBackground();
 
-  ctx.restore();
-}
+    // draw from bottom up, but only visible ones (last ~12)
+    const visible = Math.max(0, stack.length - 14);
+    for (let i = visible; i < stack.length; i++) {
+      drawBlock(stack[i]);
+    }
+    // chips
+    for (const c of chips) drawBlock(c, Math.max(0, c.life));
 
-function drawMenuUI() {
-  ctx.save();
-
-  // title backdrop
-  ctx.fillStyle = 'rgba(10,10,26,0.5)';
-  ctx.fillRect(0, 200, LOGICAL_W, 260);
-
-  // NEON
-  ctx.save();
-  ctx.shadowColor = C_PLAYER;
-  ctx.shadowBlur = 30;
-  ctx.font = `bold 72px 'Courier New', monospace`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = C_PLAYER;
-  ctx.fillText('NEON', LOGICAL_W / 2, 260);
-  ctx.restore();
-
-  // FLIP
-  ctx.save();
-  ctx.shadowColor = C_OBSTACLE;
-  ctx.shadowBlur = 30;
-  ctx.font = `bold 72px 'Courier New', monospace`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = C_OBSTACLE;
-  ctx.fillText('FLIP', LOGICAL_W / 2, 340);
-  ctx.restore();
-
-  // TAP TO START pulsing
-  const pulse = 0.5 + 0.5 * Math.sin(game.frame * 0.08);
-  ctx.globalAlpha = 0.5 + pulse * 0.5;
-  glowText('TAP TO START', LOGICAL_W / 2, 430, 26, C_WHITE, 14);
-  ctx.globalAlpha = 1;
-
-  // BEST score
-  glowText(`BEST: ${game.bestScore}`, LOGICAL_W / 2, 480, 22, C_STAR, 10);
-
-  ctx.restore();
-}
-
-function drawMenuGameplay() {
-  // ghost player
-  ctx.save();
-  ctx.globalAlpha = 0.35;
-  ctx.shadowColor = C_PLAYER;
-  ctx.shadowBlur = 18;
-  ctx.beginPath();
-  ctx.moveTo(LOGICAL_W * PLAYER_X_RATIO, game.ghostY - PLAYER_SIZE);
-  ctx.lineTo(LOGICAL_W * PLAYER_X_RATIO + PLAYER_SIZE * 0.65, game.ghostY);
-  ctx.lineTo(LOGICAL_W * PLAYER_X_RATIO, game.ghostY + PLAYER_SIZE);
-  ctx.lineTo(LOGICAL_W * PLAYER_X_RATIO - PLAYER_SIZE * 0.65, game.ghostY);
-  ctx.closePath();
-  ctx.fillStyle = C_PLAYER;
-  ctx.fill();
-  ctx.restore();
-
-  // ghost obstacles
-  ctx.save();
-  ctx.globalAlpha = 0.25;
-  for (const obs of game.obstacles) {
-    drawObstacleRect(obs.x - OBS_WIDTH / 2, 0, OBS_WIDTH, obs.topH, 1);
-    drawObstacleRect(obs.x - OBS_WIDTH / 2, obs.botY, OBS_WIDTH, obs.botH, 1);
-  }
-  ctx.restore();
-
-  drawParticles();
-  drawScanlines();
-}
-
-function drawDeadUI() {
-  ctx.save();
-
-  // Dark overlay
-  ctx.fillStyle = 'rgba(10,10,26,0.78)';
-  ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
-
-  // GAME OVER
-  ctx.save();
-  ctx.shadowColor = C_OBSTACLE;
-  ctx.shadowBlur = 35;
-  ctx.font = `bold 60px 'Courier New', monospace`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = C_OBSTACLE;
-  ctx.fillText('GAME OVER', LOGICAL_W / 2, 280);
-  ctx.restore();
-
-  // score
-  glowText(`SCORE: ${game.score}`, LOGICAL_W / 2, 360, 32, C_WHITE, 14);
-
-  // best
-  glowText(`BEST: ${game.bestScore}`, LOGICAL_W / 2, 410, 24, C_STAR, 10);
-
-  // new best
-  if (game.newBest) {
-    const p = 0.5 + 0.5 * Math.sin(game.frame * 0.15);
-    ctx.globalAlpha = 0.7 + p * 0.3;
-    glowText('NEW BEST!', LOGICAL_W / 2, 455, 28, C_STAR, 20);
-    ctx.globalAlpha = 1;
+    // moving block on top
+    if (!gameOver) drawBlock(moving);
   }
 
-  // tap to restart (only show after 1.5s)
-  if (game.deadTimer > 1.5) {
-    const pulse = 0.5 + 0.5 * Math.sin(game.frame * 0.1);
-    ctx.globalAlpha = 0.5 + pulse * 0.5;
-    glowText('TAP TO RESTART', LOGICAL_W / 2, 530, 24, C_WHITE, 12);
-    ctx.globalAlpha = 1;
+  let last = performance.now();
+  function loop(now) {
+    const dt = Math.min(2.5, (now - last) / 16.67);
+    last = now;
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
   }
 
-  ctx.restore();
-}
+  function tap(e) {
+    e.preventDefault();
+    if (gameOver) return;
+    dropBlock();
+  }
+  window.addEventListener('pointerdown', tap, { passive: false });
+  window.addEventListener('keydown', e => { if (e.code === 'Space') dropBlock(); });
 
-// ============================================================
-// GAME LOOP
-// ============================================================
-let lastTime = 0;
-function loop(timestamp) {
-  const dt = Math.min((timestamp - lastTime) / 1000, 0.05);
-  lastTime = timestamp;
-  update(dt);
-  draw();
+  againBtn.addEventListener('click', e => { e.stopPropagation(); reset(); });
+  againBtn.addEventListener('pointerdown', e => e.stopPropagation());
+
+  reset();
   requestAnimationFrame(loop);
-}
-
-// ============================================================
-// RESPONSIVE CANVAS
-// ============================================================
-function resizeCanvas() {
-  const wrapper = document.getElementById('canvasWrapper');
-  const winW = window.innerWidth;
-  const winH = window.innerHeight;
-  const maxW = Math.min(480, winW);
-  const scale = maxW / LOGICAL_W;
-  const displayH = LOGICAL_H * scale;
-
-  if (displayH > winH) {
-    const hScale = winH / LOGICAL_H;
-    wrapper.style.width = (LOGICAL_W * hScale) + 'px';
-  } else {
-    wrapper.style.width = maxW + 'px';
-  }
-}
-
-window.addEventListener('resize', resizeCanvas);
-resizeCanvas();
-
-// ============================================================
-// START
-// ============================================================
-initGame();
-requestAnimationFrame((t) => { lastTime = t; loop(t); });
+})();
 </script>
 </body>
 </html>
